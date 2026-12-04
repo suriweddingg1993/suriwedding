@@ -21,7 +21,7 @@ const TabKhachHang = dynamic(() => import("./components/TabKhachHang"), { loadin
 const TabChiPhi = dynamic(() => import("./components/TabChiPhi"), { loading: () => <div className="p-10 text-center text-slate-400 font-bold animate-pulse">Đang tải...</div> });
 
 const ADMIN_CHINH_EMAIL = "dangngocan93@gmail.com";
-const APP_VERSION = "v1.4.2";
+const APP_VERSION = "v1.4.4";
 
 function homNay() { 
   const d = new Date(); 
@@ -38,9 +38,9 @@ function ngayMai() {
 function formatTienInput(value: string) { const so = value.replace(/\D/g, ""); return so.replace(/\B(?=(\d{3})+(?!\d))/g, "."); }
 function chuyenTienVeSo(value: string) { return Number(value.replace(/\./g, "")); }
 
-interface KhoanTienMatChoKy {
+interface KhoanSoQuy {
   uniqueKey: string;
-  source: "lich_array" | "lich_legacy_coc" | "lich_legacy_them" | "phatSinh";
+  source: "lich_array" | "lich_legacy_coc" | "lich_legacy_them" | "phatSinh" | "phatSinh_array";
   docId: string;
   paymentIdStr?: string;
   paymentIndex?: number;
@@ -88,8 +88,8 @@ export default function HomePage() {
   const [thuNoItem, setThuNoItem] = useState<Lich | null>(null);
   const [phuongThucThuNo, setPhuongThucThuNo] = useState<"Tiền mặt" | "Chuyển khoản">("Chuyển khoản");
 
-  // MODAL CHI TIẾT KÝ NHẬN TIỀN MẶT TỪNG KHOẢN
-  const [showModalKyNhan, setShowModalKyNhan] = useState(false);
+  // MODAL XEM CHI TIẾT SỔ QUỸ: CHỜ KÝ / ĐÃ KÝ / CHUYỂN KHOẢN
+  const [modalSoQuy, setModalSoQuy] = useState<null | "choKy" | "daKy" | "chuyenKhoan">(null);
   const [dangKyId, setDangKyId] = useState<string | null>(null);
 
   const laAdmin = role === "admin";
@@ -282,18 +282,37 @@ export default function HomePage() {
 
   const lichUpdates: Record<string, any> = {};
   const phatSinhUpdates: string[] = [];
-  const danhSachTienMatChoKy: KhoanTienMatChoKy[] = [];
+  const phatSinhArrayUpdates: Record<string, any> = {};
+  const danhSachTienMatChoKy: KhoanSoQuy[] = [];
+  const danhSachTienMatDaKy: KhoanSoQuy[] = [];
+  const danhSachChuyenKhoanHomNay: KhoanSoQuy[] = [];
 
   if (laAdmin && tab === "home") {
       lichLamViec.forEach(l => {
+          const moTaLich = `${l.theLoai || "Lịch chụp"}${(l as any).goiChup ? ` • ${(l as any).goiChup}` : ""}`;
           if (l.danhSachThanhToan && l.danhSachThanhToan.length > 0) {
               let modified = false;
               const newList = l.danhSachThanhToan.map((tt, idx) => {
                   const soTienNum = Number(tt.soTien || 0);
+                  const ngayThu = tt.ngay || l.ngay || "";
                   if (soTienNum > 0) {
                       if (tt.phuongThuc === "Tiền mặt") {
                           if (tt.daNopTien) {
-                              if (tt.ngay === ngayHomNayStr) tmDaNop += soTienNum; 
+                              const ngayKy = (tt as any).ngayKyNhan;
+                              if (ngayKy === ngayHomNayStr || (!ngayKy && ngayThu === ngayHomNayStr)) {
+                                  tmDaNop += soTienNum;
+                                  danhSachTienMatDaKy.push({
+                                      uniqueKey: `daky_lich_${l.id}_${tt.idStr || idx}`,
+                                      source: "lich_array",
+                                      docId: l.id!,
+                                      paymentIdStr: tt.idStr,
+                                      paymentIndex: idx,
+                                      tenKhach: l.tenKhach || "Khách hàng",
+                                      moTa: moTaLich,
+                                      ngay: ngayThu,
+                                      soTien: soTienNum
+                                  });
+                              }
                           } else {
                               tmChuaNop += soTienNum; 
                               modified = true;
@@ -304,14 +323,25 @@ export default function HomePage() {
                                   paymentIdStr: tt.idStr,
                                   paymentIndex: idx,
                                   tenKhach: l.tenKhach || "Khách hàng",
-                                  moTa: `${l.theLoai || "Lịch chụp"}${(l as any).goiChup ? ` • ${(l as any).goiChup}` : ""}`,
-                                  ngay: tt.ngay || l.ngay || "",
+                                  moTa: moTaLich,
+                                  ngay: ngayThu,
                                   soTien: soTienNum
                               });
-                              return { ...tt, daNopTien: true };
+                              return { ...tt, daNopTien: true, ngayKyNhan: ngayHomNayStr };
                           }
-                      } else if (tt.phuongThuc === "Chuyển khoản" && tt.ngay === ngayHomNayStr) {
-                          ckHomNay += soTienNum; 
+                      } else if (tt.phuongThuc === "Chuyển khoản" && ngayThu === ngayHomNayStr) {
+                          ckHomNay += soTienNum;
+                          danhSachChuyenKhoanHomNay.push({
+                              uniqueKey: `ck_lich_${l.id}_${tt.idStr || idx}`,
+                              source: "lich_array",
+                              docId: l.id!,
+                              paymentIdStr: tt.idStr,
+                              paymentIndex: idx,
+                              tenKhach: l.tenKhach || "Khách hàng",
+                              moTa: moTaLich,
+                              ngay: ngayThu,
+                              soTien: soTienNum
+                          });
                       }
                   }
                   return tt;
@@ -319,84 +349,214 @@ export default function HomePage() {
               if (modified) lichUpdates[l.id!] = { ...lichUpdates[l.id!], danhSachThanhToan: newList };
           } else {
               const tienCocNum = Number(l.tienCoc || 0);
+              const ngayCoc = l.ngayGhiNhanCoc || l.ngay || "";
               if (tienCocNum > 0) {
                   if (l.phuongThucCoc === "Tiền mặt") {
                       if ((l as any).daNopTienCoc) {
-                          if (l.ngayGhiNhanCoc === ngayHomNayStr) tmDaNop += tienCocNum;
+                          const ngayKy = (l as any).ngayKyNhanCoc;
+                          if (ngayKy === ngayHomNayStr || (!ngayKy && ngayCoc === ngayHomNayStr)) {
+                              tmDaNop += tienCocNum;
+                              danhSachTienMatDaKy.push({
+                                  uniqueKey: `daky_lich_coc_${l.id}`,
+                                  source: "lich_legacy_coc",
+                                  docId: l.id!,
+                                  tenKhach: l.tenKhach || "Khách hàng",
+                                  moTa: `Tiền cọc • ${l.theLoai || "Lịch chụp"}`,
+                                  ngay: ngayCoc,
+                                  soTien: tienCocNum
+                              });
+                          }
                       } else {
                           tmChuaNop += tienCocNum; 
                           if (!lichUpdates[l.id!]) lichUpdates[l.id!] = {}; 
-                          lichUpdates[l.id!].daNopTienCoc = true; 
+                          lichUpdates[l.id!].daNopTienCoc = true;
+                          lichUpdates[l.id!].ngayKyNhanCoc = ngayHomNayStr;
                           danhSachTienMatChoKy.push({
                               uniqueKey: `lich_coc_${l.id}`,
                               source: "lich_legacy_coc",
                               docId: l.id!,
                               tenKhach: l.tenKhach || "Khách hàng",
                               moTa: `Tiền cọc • ${l.theLoai || "Lịch chụp"}`,
-                              ngay: l.ngayGhiNhanCoc || l.ngay || "",
+                              ngay: ngayCoc,
                               soTien: tienCocNum
                           });
                       }
-                  } else if (l.phuongThucCoc === "Chuyển khoản" && l.ngayGhiNhanCoc === ngayHomNayStr) {
+                  } else if (l.phuongThucCoc === "Chuyển khoản" && ngayCoc === ngayHomNayStr) {
                       ckHomNay += tienCocNum;
+                      danhSachChuyenKhoanHomNay.push({
+                          uniqueKey: `ck_lich_coc_${l.id}`,
+                          source: "lich_legacy_coc",
+                          docId: l.id!,
+                          tenKhach: l.tenKhach || "Khách hàng",
+                          moTa: `Tiền cọc • ${l.theLoai || "Lịch chụp"}`,
+                          ngay: ngayCoc,
+                          soTien: tienCocNum
+                      });
                   }
               }
               const tienThemNum = Number(l.tienThanhToanThem || 0);
+              const ngayThem = l.ngayThanhToanThem || l.ngay || "";
               if (tienThemNum > 0) {
                   if (l.phuongThucThanhToanThem === "Tiền mặt") {
                       if ((l as any).daNopTienThanhToanThem) {
-                          if (l.ngayThanhToanThem === ngayHomNayStr) tmDaNop += tienThemNum;
+                          const ngayKy = (l as any).ngayKyNhanThanhToanThem;
+                          if (ngayKy === ngayHomNayStr || (!ngayKy && ngayThem === ngayHomNayStr)) {
+                              tmDaNop += tienThemNum;
+                              danhSachTienMatDaKy.push({
+                                  uniqueKey: `daky_lich_them_${l.id}`,
+                                  source: "lich_legacy_them",
+                                  docId: l.id!,
+                                  tenKhach: l.tenKhach || "Khách hàng",
+                                  moTa: `Thanh toán thêm • ${l.theLoai || "Lịch chụp"}`,
+                                  ngay: ngayThem,
+                                  soTien: tienThemNum
+                              });
+                          }
                       } else {
                           tmChuaNop += tienThemNum; 
                           if (!lichUpdates[l.id!]) lichUpdates[l.id!] = {}; 
-                          lichUpdates[l.id!].daNopTienThanhToanThem = true; 
+                          lichUpdates[l.id!].daNopTienThanhToanThem = true;
+                          lichUpdates[l.id!].ngayKyNhanThanhToanThem = ngayHomNayStr;
                           danhSachTienMatChoKy.push({
                               uniqueKey: `lich_them_${l.id}`,
                               source: "lich_legacy_them",
                               docId: l.id!,
                               tenKhach: l.tenKhach || "Khách hàng",
                               moTa: `Thanh toán thêm • ${l.theLoai || "Lịch chụp"}`,
-                              ngay: l.ngayThanhToanThem || l.ngay || "",
+                              ngay: ngayThem,
                               soTien: tienThemNum
                           });
                       }
-                  } else if (l.phuongThucThanhToanThem === "Chuyển khoản" && l.ngayThanhToanThem === ngayHomNayStr) {
+                  } else if (l.phuongThucThanhToanThem === "Chuyển khoản" && ngayThem === ngayHomNayStr) {
                       ckHomNay += tienThemNum;
+                      danhSachChuyenKhoanHomNay.push({
+                          uniqueKey: `ck_lich_them_${l.id}`,
+                          source: "lich_legacy_them",
+                          docId: l.id!,
+                          tenKhach: l.tenKhach || "Khách hàng",
+                          moTa: `Thanh toán thêm • ${l.theLoai || "Lịch chụp"}`,
+                          ngay: ngayThem,
+                          soTien: tienThemNum
+                      });
                   }
               }
           }
       });
 
       danhSachPhatSinh.forEach(ps => {
-          const soTienNum = Number(ps.soTien || 0);
-          if (soTienNum > 0) {
-              if (ps.phuongThuc === "Tiền mặt") {
-                  if (ps.daNopTien) {
-                      if (ps.ngay === ngayHomNayStr) tmDaNop += soTienNum;
-                  } else {
-                      tmChuaNop += soTienNum; 
-                      phatSinhUpdates.push(ps.id!); 
-                      danhSachTienMatChoKy.push({
-                          uniqueKey: `ps_${ps.id}`,
+          const moTaPs = `Phát sinh • ${ps.loai || "Dịch vụ thêm"}`;
+          const dsTT = (ps as any).danhSachThanhToan;
+          if (Array.isArray(dsTT)) {
+              let modified = false;
+              const newList = dsTT.map((tt: any, idx: number) => {
+                  const soTienNum = Number(tt.soTien || 0);
+                  const ngayThu = tt.ngay || ps.ngay || "";
+                  if (soTienNum > 0) {
+                      if (tt.phuongThuc === "Tiền mặt") {
+                          if (tt.daNopTien) {
+                              const ngayKy = tt.ngayKyNhan;
+                              if (ngayKy === ngayHomNayStr || (!ngayKy && ngayThu === ngayHomNayStr)) {
+                                  tmDaNop += soTienNum;
+                                  danhSachTienMatDaKy.push({
+                                      uniqueKey: `daky_ps_${ps.id}_${tt.idStr || idx}`,
+                                      source: "phatSinh_array",
+                                      docId: ps.id!,
+                                      paymentIdStr: tt.idStr,
+                                      paymentIndex: idx,
+                                      tenKhach: ps.tenKhach || "Khách phát sinh",
+                                      moTa: moTaPs,
+                                      ngay: ngayThu,
+                                      soTien: soTienNum
+                                  });
+                              }
+                          } else {
+                              tmChuaNop += soTienNum;
+                              modified = true;
+                              danhSachTienMatChoKy.push({
+                                  uniqueKey: `ps_${ps.id}_${tt.idStr || idx}`,
+                                  source: "phatSinh_array",
+                                  docId: ps.id!,
+                                  paymentIdStr: tt.idStr,
+                                  paymentIndex: idx,
+                                  tenKhach: ps.tenKhach || "Khách phát sinh",
+                                  moTa: moTaPs,
+                                  ngay: ngayThu,
+                                  soTien: soTienNum
+                              });
+                              return { ...tt, daNopTien: true, ngayKyNhan: ngayHomNayStr };
+                          }
+                      } else if (tt.phuongThuc === "Chuyển khoản" && ngayThu === ngayHomNayStr) {
+                          ckHomNay += soTienNum;
+                          danhSachChuyenKhoanHomNay.push({
+                              uniqueKey: `ck_ps_${ps.id}_${tt.idStr || idx}`,
+                              source: "phatSinh_array",
+                              docId: ps.id!,
+                              paymentIdStr: tt.idStr,
+                              paymentIndex: idx,
+                              tenKhach: ps.tenKhach || "Khách phát sinh",
+                              moTa: moTaPs,
+                              ngay: ngayThu,
+                              soTien: soTienNum
+                          });
+                      }
+                  }
+                  return tt;
+              });
+              if (modified) phatSinhArrayUpdates[ps.id!] = { danhSachThanhToan: newList, daNopTien: true };
+          } else {
+              const soTienNum = Number(ps.soTien || 0);
+              const ngayThu = ps.ngay || "";
+              if (soTienNum > 0) {
+                  if (ps.phuongThuc === "Tiền mặt") {
+                      if (ps.daNopTien) {
+                          const ngayKy = (ps as any).ngayKyNhan;
+                          if (ngayKy === ngayHomNayStr || (!ngayKy && ngayThu === ngayHomNayStr)) {
+                              tmDaNop += soTienNum;
+                              danhSachTienMatDaKy.push({
+                                  uniqueKey: `daky_ps_${ps.id}`,
+                                  source: "phatSinh",
+                                  docId: ps.id!,
+                                  tenKhach: ps.tenKhach || "Khách phát sinh",
+                                  moTa: moTaPs,
+                                  ngay: ngayThu,
+                                  soTien: soTienNum
+                              });
+                          }
+                      } else {
+                          tmChuaNop += soTienNum; 
+                          phatSinhUpdates.push(ps.id!); 
+                          danhSachTienMatChoKy.push({
+                              uniqueKey: `ps_${ps.id}`,
+                              source: "phatSinh",
+                              docId: ps.id!,
+                              tenKhach: ps.tenKhach || "Khách phát sinh",
+                              moTa: moTaPs,
+                              ngay: ngayThu,
+                              soTien: soTienNum
+                          });
+                      }
+                  } else if (ps.phuongThuc === "Chuyển khoản" && ngayThu === ngayHomNayStr) {
+                      ckHomNay += soTienNum;
+                      danhSachChuyenKhoanHomNay.push({
+                          uniqueKey: `ck_ps_${ps.id}`,
                           source: "phatSinh",
                           docId: ps.id!,
                           tenKhach: ps.tenKhach || "Khách phát sinh",
-                          moTa: `Phát sinh • ${ps.loai || "Dịch vụ thêm"}`,
-                          ngay: ps.ngay || "",
+                          moTa: moTaPs,
+                          ngay: ngayThu,
                           soTien: soTienNum
                       });
                   }
-              } else if (ps.phuongThuc === "Chuyển khoản" && ps.ngay === ngayHomNayStr) {
-                  ckHomNay += soTienNum;
               }
           }
       });
 
       danhSachTienMatChoKy.sort((a, b) => b.ngay.localeCompare(a.ngay));
+      danhSachTienMatDaKy.sort((a, b) => b.ngay.localeCompare(a.ngay));
+      danhSachChuyenKhoanHomNay.sort((a, b) => b.ngay.localeCompare(a.ngay));
   }
 
-  // KÝ NHẬN LẺ TỪNG KHOẢN CỦA TỪNG ĐÔI
-  const kyNhanTungKhoan = async (item: KhoanTienMatChoKy) => {
+  const kyNhanTungKhoan = async (item: KhoanSoQuy) => {
     if (dangKyId) return;
     setDangKyId(item.uniqueKey);
     try {
@@ -410,22 +570,36 @@ export default function HomePage() {
         const updatedList = targetLich.danhSachThanhToan.map((tt, idx) => {
           if (!matched && ((item.paymentIdStr && tt.idStr === item.paymentIdStr) || (!item.paymentIdStr && idx === item.paymentIndex))) {
             matched = true;
-            return { ...tt, daNopTien: true };
+            return { ...tt, daNopTien: true, ngayKyNhan: ngayHomNayStr };
           }
           return tt;
         });
         await updateDoc(doc(db, "lichStudio", item.docId), { danhSachThanhToan: updatedList });
       } else if (item.source === "lich_legacy_coc") {
-        await updateDoc(doc(db, "lichStudio", item.docId), { daNopTienCoc: true });
+        await updateDoc(doc(db, "lichStudio", item.docId), { daNopTienCoc: true, ngayKyNhanCoc: ngayHomNayStr });
       } else if (item.source === "lich_legacy_them") {
-        await updateDoc(doc(db, "lichStudio", item.docId), { daNopTienThanhToanThem: true });
+        await updateDoc(doc(db, "lichStudio", item.docId), { daNopTienThanhToanThem: true, ngayKyNhanThanhToanThem: ngayHomNayStr });
+      } else if (item.source === "phatSinh_array") {
+        const targetPs = danhSachPhatSinh.find(p => p.id === item.docId);
+        const dsTT = (targetPs as any)?.danhSachThanhToan;
+        if (!targetPs || !Array.isArray(dsTT)) {
+          toast.error("Không tìm thấy dữ liệu thanh toán!");
+          return;
+        }
+        let matched = false;
+        const updatedList = dsTT.map((tt: any, idx: number) => {
+          if (!matched && ((item.paymentIdStr && tt.idStr === item.paymentIdStr) || (!item.paymentIdStr && idx === item.paymentIndex))) {
+            matched = true;
+            return { ...tt, daNopTien: true, ngayKyNhan: ngayHomNayStr };
+          }
+          return tt;
+        });
+        const allCashSigned = updatedList.every((tt: any) => tt.phuongThuc !== "Tiền mặt" || tt.daNopTien);
+        await updateDoc(doc(db, "phatSinh", item.docId), { danhSachThanhToan: updatedList, daNopTien: allCashSigned });
       } else if (item.source === "phatSinh") {
-        await updateDoc(doc(db, "phatSinh", item.docId), { daNopTien: true });
+        await updateDoc(doc(db, "phatSinh", item.docId), { daNopTien: true, ngayKyNhan: ngayHomNayStr });
       }
       toast.success(`Đã ký nhận ${formatTienInput(String(item.soTien))}đ của ${item.tenKhach}!`);
-      if (danhSachTienMatChoKy.length <= 1) {
-        setShowModalKyNhan(false);
-      }
     } catch (error) {
       console.error(error);
       toast.error("Lỗi khi ký nhận khoản này!");
@@ -434,7 +608,6 @@ export default function HomePage() {
     }
   };
 
-  // KÝ NHẬN TẤT CẢ (TÙY CHỌN TRONG MODAL)
   const kyNhanBanGiaoTienMat = async () => {
     if (dangKyId) return;
     if (!confirm(`Sếp xác nhận KÝ NHẬN toàn bộ ${danhSachTienMatChoKy.length} khoản với tổng số tiền mặt: ${formatTienInput(String(tmChuaNop))}đ?`)) return;
@@ -444,10 +617,13 @@ export default function HomePage() {
             await updateDoc(doc(db, "lichStudio", id), updateData);
         }
         for (const id of phatSinhUpdates) {
-            await updateDoc(doc(db, "phatSinh", id), { daNopTien: true });
+            await updateDoc(doc(db, "phatSinh", id), { daNopTien: true, ngayKyNhan: ngayHomNayStr });
+        }
+        for (const [id, updateData] of Object.entries(phatSinhArrayUpdates)) {
+            await updateDoc(doc(db, "phatSinh", id), updateData);
         }
         toast.success("Đã ký nhận toàn bộ tiền mặt thành công!");
-        setShowModalKyNhan(false);
+        setModalSoQuy("daKy");
     } catch (error) {
         toast.error("Lỗi khi ký nhận!");
     } finally {
@@ -471,6 +647,20 @@ export default function HomePage() {
     { key: "khachHang", icon: UserCheck, label: "Khách hàng", color: "text-amber-600", bg: "bg-amber-50", adminOnly: true },
     { key: "thongKe", icon: PieChart, label: "Kế toán", color: "text-rose-600", bg: "bg-rose-50", adminOnly: true },
   ] as const;
+
+  const dsHienThiSoQuy =
+    modalSoQuy === "choKy"
+      ? danhSachTienMatChoKy
+      : modalSoQuy === "daKy"
+      ? danhSachTienMatDaKy
+      : danhSachChuyenKhoanHomNay;
+
+  const tongTienModalSoQuy =
+    modalSoQuy === "choKy"
+      ? tmChuaNop
+      : modalSoQuy === "daKy"
+      ? tmDaNop
+      : ckHomNay;
 
   if (dangTai) return <div className="min-h-screen flex items-center justify-center font-bold text-slate-500">Đang tải dữ liệu...</div>;
   if (!user) { 
@@ -505,73 +695,121 @@ export default function HomePage() {
         </div>
       )}
 
-      {/* MODAL CHI TIẾT KÝ NHẬN TIỀN MẶT TỪNG KHOẢN */}
-      {showModalKyNhan && laAdmin && (
+      {/* MODAL CHI TIẾT SỔ QUỸ: CHỜ KÝ / ĐÃ KÝ / CHUYỂN KHOẢN */}
+      {modalSoQuy && laAdmin && (
         <div className="fixed inset-0 bg-slate-900/70 backdrop-blur-sm z-[200] flex justify-center items-end sm:items-center sm:p-4 animate-fade-in">
           <div className="bg-slate-50 w-full sm:max-w-md max-h-[88vh] rounded-t-[2rem] sm:rounded-[2rem] shadow-2xl flex flex-col overflow-hidden border border-white">
             
-            <div className="p-5 bg-white border-b border-slate-200 flex justify-between items-center shrink-0">
-              <div>
-                <h3 className="text-lg font-black text-slate-800 tracking-tight flex items-center gap-2">
-                  <HandCoins size={20} className="text-orange-500" /> Ký nhận tiền mặt
-                </h3>
-                <p className="text-xs font-bold text-slate-500 mt-0.5">
-                  Tổng chờ ký: <span className="text-orange-600 font-black">{formatTienInput(String(tmChuaNop))}đ</span> ({danhSachTienMatChoKy.length} khoản)
-                </p>
+            <div className="p-5 pb-3 bg-white border-b border-slate-200 shrink-0">
+              <div className="flex justify-between items-start mb-3">
+                <div>
+                  <h3 className="text-lg font-black text-slate-800 tracking-tight flex items-center gap-2">
+                    {modalSoQuy === "choKy" && <><HandCoins size={20} className="text-orange-500" /> Tiền mặt chờ ký</>}
+                    {modalSoQuy === "daKy" && <><CheckCircle2 size={20} className="text-emerald-500" /> Tiền mặt đã ký nhận</>}
+                    {modalSoQuy === "chuyenKhoan" && <><Landmark size={20} className="text-blue-500" /> Chuyển khoản hôm nay</>}
+                  </h3>
+                  <p className="text-xs font-bold text-slate-500 mt-0.5">
+                    Tổng cộng:{" "}
+                    <span className={`font-black ${modalSoQuy === "choKy" ? "text-orange-600" : modalSoQuy === "daKy" ? "text-emerald-600" : "text-blue-600"}`}>
+                      {formatTienInput(String(tongTienModalSoQuy))}đ
+                    </span>{" "}
+                    ({dsHienThiSoQuy.length} khoản)
+                  </p>
+                </div>
+                <button 
+                  onClick={() => setModalSoQuy(null)} 
+                  className="w-9 h-9 flex items-center justify-center bg-slate-100 rounded-full text-slate-500 hover:bg-rose-50 hover:text-rose-600 font-bold transition-all active:scale-95"
+                >
+                  ✕
+                </button>
               </div>
-              <button 
-                onClick={() => setShowModalKyNhan(false)} 
-                className="w-9 h-9 flex items-center justify-center bg-slate-100 rounded-full text-slate-500 hover:bg-rose-50 hover:text-rose-600 font-bold transition-all active:scale-95"
-              >
-                ✕
-              </button>
+
+              <div className="grid grid-cols-3 gap-1 bg-slate-100 p-1 rounded-xl">
+                <button
+                  onClick={() => setModalSoQuy("choKy")}
+                  className={`py-2 rounded-lg text-[10px] font-black transition-all ${modalSoQuy === "choKy" ? "bg-white text-orange-600 shadow-sm" : "text-slate-500 hover:text-slate-700"}`}
+                >
+                  Chờ ký ({danhSachTienMatChoKy.length})
+                </button>
+                <button
+                  onClick={() => setModalSoQuy("daKy")}
+                  className={`py-2 rounded-lg text-[10px] font-black transition-all ${modalSoQuy === "daKy" ? "bg-white text-emerald-600 shadow-sm" : "text-slate-500 hover:text-slate-700"}`}
+                >
+                  Đã ký ({danhSachTienMatDaKy.length})
+                </button>
+                <button
+                  onClick={() => setModalSoQuy("chuyenKhoan")}
+                  className={`py-2 rounded-lg text-[10px] font-black transition-all ${modalSoQuy === "chuyenKhoan" ? "bg-white text-blue-600 shadow-sm" : "text-slate-500 hover:text-slate-700"}`}
+                >
+                  CK ({danhSachChuyenKhoanHomNay.length})
+                </button>
+              </div>
             </div>
 
             <div className="p-4 overflow-y-auto custom-scrollbar flex-1 space-y-2.5">
-              {danhSachTienMatChoKy.length === 0 ? (
-                <div className="bg-white rounded-2xl border border-dashed border-emerald-200 p-8 text-center">
-                  <div className="w-12 h-12 bg-emerald-50 text-emerald-500 rounded-full flex items-center justify-center mx-auto mb-3">
-                    <CheckCircle2 size={28} />
+              {dsHienThiSoQuy.length === 0 ? (
+                <div className="bg-white rounded-2xl border border-dashed border-slate-200 p-8 text-center">
+                  <div className={`w-12 h-12 rounded-full flex items-center justify-center mx-auto mb-3 ${modalSoQuy === "choKy" ? "bg-emerald-50 text-emerald-500" : modalSoQuy === "daKy" ? "bg-slate-100 text-slate-400" : "bg-blue-50 text-blue-400"}`}>
+                    {modalSoQuy === "chuyenKhoan" ? <Landmark size={26} /> : <CheckCircle2 size={26} />}
                   </div>
-                  <div className="font-black text-slate-700 text-sm">Đã ký nhận hết tiền mặt!</div>
-                  <div className="text-xs text-slate-400 font-medium mt-1">Không còn khoản tiền mặt nào đang chờ bàn giao.</div>
+                  <div className="font-black text-slate-700 text-sm">
+                    {modalSoQuy === "choKy" && "Đã ký nhận hết tiền mặt!"}
+                    {modalSoQuy === "daKy" && "Hôm nay chưa có khoản tiền mặt nào được ký."}
+                    {modalSoQuy === "chuyenKhoan" && "Hôm nay chưa có khoản chuyển khoản nào."}
+                  </div>
                 </div>
               ) : (
-                danhSachTienMatChoKy.map((item) => {
+                dsHienThiSoQuy.map((item) => {
                   const laNgayCu = item.ngay && item.ngay < ngayHomNayStr;
                   const isSigning = dangKyId === item.uniqueKey || dangKyId === "ALL";
-                  const laPhatSinh = item.source === "phatSinh";
+                  const laPhatSinh = item.source === "phatSinh" || item.source === "phatSinh_array";
 
                   return (
-                    <div key={item.uniqueKey} className="bg-white rounded-2xl p-4 border border-slate-100 shadow-sm flex items-center justify-between gap-3 hover:border-orange-200 transition-all">
+                    <div key={item.uniqueKey} className="bg-white rounded-2xl p-4 border border-slate-100 shadow-sm flex items-center justify-between gap-3 transition-all">
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-1.5 flex-wrap mb-1">
                           <span className={`text-[9px] font-black px-2 py-0.5 rounded uppercase ${laPhatSinh ? "bg-emerald-50 text-emerald-600 border border-emerald-100" : "bg-indigo-50 text-indigo-600 border border-indigo-100"}`}>
                             {laPhatSinh ? "Phát sinh" : "Lịch chụp"}
                           </span>
                           <span className={`text-[9px] font-bold px-2 py-0.5 rounded ${laNgayCu ? "bg-rose-50 text-rose-600 border border-rose-100" : "bg-slate-100 text-slate-500"}`}>
-                            {item.ngay ? item.ngay.split("-").reverse().join("/") : "Không rõ ngày"}{laNgayCu ? " • Tồn cũ" : ""}
+                            {item.ngay ? item.ngay.split("-").reverse().join("/") : "Không rõ ngày"}
+                            {modalSoQuy === "choKy" && laNgayCu ? " • Tồn cũ" : ""}
+                            {modalSoQuy === "daKy" && laNgayCu ? " • Thu ngày cũ" : ""}
                           </span>
                         </div>
                         <div className="font-black text-slate-900 text-sm truncate">{item.tenKhach}</div>
                         <div className="text-[11px] font-medium text-slate-500 truncate mt-0.5">{item.moTa}</div>
-                        <div className="text-base font-black text-orange-600 mt-1.5">
+                        <div className={`text-base font-black mt-1.5 ${modalSoQuy === "choKy" ? "text-orange-600" : modalSoQuy === "daKy" ? "text-emerald-600" : "text-blue-600"}`}>
                           +{formatTienInput(String(item.soTien))}đ
                         </div>
                       </div>
 
-                      <button
-                        onClick={() => kyNhanTungKhoan(item)}
-                        disabled={!!dangKyId}
-                        className={`shrink-0 px-3.5 py-2.5 rounded-xl text-xs font-black transition-all flex items-center gap-1.5 shadow-sm ${
-                          isSigning
-                            ? "bg-slate-100 text-slate-400 cursor-not-allowed"
-                            : "bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-600 hover:text-white active:scale-95"
-                        }`}
-                      >
-                        <CheckCircle2 size={15} />
-                        {dangKyId === item.uniqueKey ? "Đang lưu..." : "Ký nhận"}
-                      </button>
+                      {modalSoQuy === "choKy" && (
+                        <button
+                          onClick={() => kyNhanTungKhoan(item)}
+                          disabled={!!dangKyId}
+                          className={`shrink-0 px-3.5 py-2.5 rounded-xl text-xs font-black transition-all flex items-center gap-1.5 shadow-sm ${
+                            isSigning
+                              ? "bg-slate-100 text-slate-400 cursor-not-allowed"
+                              : "bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-600 hover:text-white active:scale-95"
+                          }`}
+                        >
+                          <CheckCircle2 size={15} />
+                          {dangKyId === item.uniqueKey ? "Đang lưu..." : "Ký nhận"}
+                        </button>
+                      )}
+
+                      {modalSoQuy === "daKy" && (
+                        <span className="shrink-0 px-3 py-1.5 rounded-xl text-[10px] font-black bg-emerald-50 text-emerald-700 border border-emerald-200 flex items-center gap-1">
+                          <CheckCircle2 size={13} /> Đã ký
+                        </span>
+                      )}
+
+                      {modalSoQuy === "chuyenKhoan" && (
+                        <span className="shrink-0 px-3 py-1.5 rounded-xl text-[10px] font-black bg-blue-50 text-blue-700 border border-blue-200 flex items-center gap-1">
+                          <Landmark size={13} /> CK
+                        </span>
+                      )}
                     </div>
                   );
                 })
@@ -580,12 +818,12 @@ export default function HomePage() {
 
             <div className="p-4 bg-white border-t border-slate-200 flex gap-2.5 shrink-0">
               <button 
-                onClick={() => setShowModalKyNhan(false)} 
-                className="px-5 py-3.5 bg-slate-100 text-slate-600 font-bold rounded-xl text-xs hover:bg-slate-200 active:scale-95 transition-all"
+                onClick={() => setModalSoQuy(null)} 
+                className={`${modalSoQuy === "choKy" && danhSachTienMatChoKy.length > 1 ? "px-5" : "flex-1"} py-3.5 bg-slate-100 text-slate-600 font-bold rounded-xl text-xs hover:bg-slate-200 active:scale-95 transition-all`}
               >
                 Đóng
               </button>
-              {danhSachTienMatChoKy.length > 1 && (
+              {modalSoQuy === "choKy" && danhSachTienMatChoKy.length > 1 && (
                 <button
                   onClick={kyNhanBanGiaoTienMat}
                   disabled={!!dangKyId}
@@ -639,7 +877,7 @@ export default function HomePage() {
                <h2 className="font-black text-[15px] mb-2 text-slate-800 ml-1 tracking-tight">Sổ quỹ hôm nay</h2>
                <div className="grid grid-cols-2 gap-2.5">
                   <div 
-                    onClick={() => setShowModalKyNhan(true)}
+                    onClick={() => setModalSoQuy("choKy")}
                     className="col-span-2 bg-gradient-to-r from-orange-400 to-amber-500 rounded-2xl p-4 shadow-sm text-white relative overflow-hidden flex justify-between items-center border border-orange-300 cursor-pointer active:scale-[0.99] transition-all"
                   >
                       <div className="relative z-10">
@@ -653,7 +891,7 @@ export default function HomePage() {
                       </div>
                       {tmChuaNop > 0 && (
                           <button 
-                            onClick={(e) => { e.stopPropagation(); setShowModalKyNhan(true); }} 
+                            onClick={(e) => { e.stopPropagation(); setModalSoQuy("choKy"); }} 
                             className="relative z-10 bg-white text-orange-600 font-black px-3 py-2 rounded-xl text-xs shadow-sm hover:scale-105 active:scale-95 transition-all flex items-center gap-1.5 border border-orange-100"
                           >
                             <HandCoins size={14}/> XEM & KÝ ({danhSachTienMatChoKy.length})
@@ -661,16 +899,26 @@ export default function HomePage() {
                       )}
                       <div className="absolute -right-2 -bottom-6 text-7xl opacity-10"><HandCoins/></div>
                   </div>
-                  <div className="bg-white rounded-2xl p-3 shadow-sm border border-slate-100 relative overflow-hidden">
+                  <button
+                    type="button"
+                    onClick={() => setModalSoQuy("daKy")}
+                    className="text-left bg-white rounded-2xl p-3 shadow-sm border border-slate-100 hover:border-emerald-200 active:scale-[0.98] transition-all relative overflow-hidden cursor-pointer"
+                  >
                       <div className="text-[9px] font-black uppercase tracking-widest text-emerald-500 mb-1">Đã ký nhận</div>
                       <div className="text-lg font-black text-emerald-600 leading-none">{formatTienInput(String(tmDaNop))}đ</div>
-                      <div className="absolute -right-2 -bottom-2 text-5xl text-emerald-50 opacity-60"><CheckCircle2/></div>
-                  </div>
-                  <div className="bg-white rounded-2xl p-3 shadow-sm border border-slate-100 relative overflow-hidden">
+                      <div className="text-[9px] font-bold text-slate-400 mt-1.5 relative z-10">{danhSachTienMatDaKy.length} khoản • Chạm xem</div>
+                      <div className="absolute -right-2 -bottom-2 text-5xl text-emerald-50 opacity-60 pointer-events-none"><CheckCircle2/></div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setModalSoQuy("chuyenKhoan")}
+                    className="text-left bg-white rounded-2xl p-3 shadow-sm border border-slate-100 hover:border-blue-200 active:scale-[0.98] transition-all relative overflow-hidden cursor-pointer"
+                  >
                       <div className="text-[9px] font-black uppercase tracking-widest text-blue-500 mb-1">Chuyển Khoản</div>
                       <div className="text-lg font-black text-blue-600 leading-none">{formatTienInput(String(ckHomNay))}đ</div>
-                      <div className="absolute -right-2 -bottom-2 text-5xl text-blue-50 opacity-60"><Landmark/></div>
-                  </div>
+                      <div className="text-[9px] font-bold text-slate-400 mt-1.5 relative z-10">{danhSachChuyenKhoanHomNay.length} khoản • Chạm xem</div>
+                      <div className="absolute -right-2 -bottom-2 text-5xl text-blue-50 opacity-60 pointer-events-none"><Landmark/></div>
+                  </button>
                </div>
              </div>
           )}
