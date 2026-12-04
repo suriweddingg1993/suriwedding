@@ -8,7 +8,7 @@ import { db, auth } from "../lib/firebase";
 import dynamic from "next/dynamic";
 import { useAppData } from "../hooks/useAppData";
 import { Role, TabType, TaiKhoan, Lich, PhatSinh, GoiDichVu } from "../types";
-import { Home, CalendarDays, Wallet, Clock, FileSpreadsheet, Users, UserCheck, BarChart3, ClipboardList, LogOut, RefreshCw, AlertCircle, Banknote, ChevronDown, ChevronUp, Camera, Layers, DollarSign, Lock, Tag, Landmark, HandCoins, CheckCircle2, PieChart } from "lucide-react";
+import { Home, CalendarDays, Wallet, Users, UserCheck, ClipboardList, LogOut, RefreshCw, AlertCircle, Banknote, ChevronDown, ChevronUp, Camera, Layers, Lock, Tag, Landmark, HandCoins, CheckCircle2, PieChart } from "lucide-react";
 
 const TabLuong = dynamic(() => import("./components/TabLuong"), { loading: () => <div className="p-10 text-center text-slate-400 font-bold animate-pulse">Đang tải...</div> });
 const TabTinhTrangKH = dynamic(() => import("./components/TabTinhTrangKH"), { loading: () => <div className="p-10 text-center text-slate-400 font-bold animate-pulse">Đang tải...</div> });
@@ -60,7 +60,6 @@ interface KhoanNoHome {
   tongTien: number;
   daThu: number;
   conNo: number;
-  mucDo: "quaHan" | "homNay" | "sapToi";
   rawLich?: Lich;
   rawPhatSinh?: PhatSinh;
 }
@@ -76,7 +75,6 @@ export default function HomePage() {
   const [hoSoCuaToi, setHoSoCuaToi] = useState<TaiKhoan | null>(null);
 
   const [showKhachNo, setShowKhachNo] = useState(false);
-  const [tabNoHome, setTabNoHome] = useState<"canThuNgay" | "tatCa">("canThuNgay");
   const [tabViecCuaToi, setTabViecCuaToi] = useState<"homNay" | "ngayMai">("homNay");
   
   const [subTabThongKe, setSubTabThongKe] = useState<"baoCao" | "chiPhi">("baoCao");
@@ -190,12 +188,15 @@ export default function HomePage() {
   };
 
   // =======================================================
-  // QUÉT TOÀN BỘ CÔNG NỢ (LỊCH CHỤP + PHÁT SINH, MỌI KHOẢN > 0đ)
+  // QUÉT KHÁCH NỢ TIỀN (CHỈ BÁO NỢ SAU NGÀY CHỤP / NGÀY HẸN LẤY)
   // =======================================================
-  const tatCaCongNoHome: KhoanNoHome[] = [];
+  const danhSachKhachNoHome: KhoanNoHome[] = [];
 
   lichLamViec.forEach((item) => {
     if (!item.id || item.trangThai === "Hủy lịch") return;
+    // Khách chưa chụp (ngay >= homNay) thì chưa báo nợ
+    if (!item.ngay || item.ngay >= ngayHomNayStr) return;
+
     const tongTien = Number(item.giaTien || 0) + Number((item as any).tienDichVuThem || 0);
     if (tongTien <= 0) return;
 
@@ -209,21 +210,16 @@ export default function HomePage() {
     const conNo = tongTien - tienDaThu;
     if (conNo <= 0) return;
 
-    const ngayHan = (item as any).ngayCuoi || item.ngay || ngayHomNayStr;
-    const mucDo: "quaHan" | "homNay" | "sapToi" =
-      ngayHan < ngayHomNayStr ? "quaHan" : ngayHan === ngayHomNayStr ? "homNay" : "sapToi";
-
-    tatCaCongNoHome.push({
+    danhSachKhachNoHome.push({
       uniqueKey: `lich_${item.id}`,
       loaiNguon: "lich",
       docId: item.id,
       tenKhach: item.tenKhach || "Khách hàng",
       moTa: `${item.theLoai || "Lịch chụp"}${(item as any).goiChup ? ` • ${(item as any).goiChup}` : ""}`,
-      ngayHan,
+      ngayHan: item.ngay,
       tongTien,
       daThu: tienDaThu,
       conNo,
-      mucDo,
       rawLich: item
     });
   });
@@ -235,15 +231,15 @@ export default function HomePage() {
     const dsTT = (ps as any).danhSachThanhToan;
     if (!Array.isArray(dsTT)) return;
 
+    // Chỉ báo nợ khi đã qua ngày hẹn lấy (hoặc ngày tạo nếu không nhập ngày lấy)
+    const ngayHan = (ps as any).ngayLay || ps.ngay || "";
+    if (!ngayHan || ngayHan >= ngayHomNayStr) return;
+
     const tienDaThu = dsTT.reduce((a: number, b: any) => a + (Number(b.soTien) || 0), 0);
     const conNo = tongTien - tienDaThu;
     if (conNo <= 0) return;
 
-    const ngayHan = (ps as any).ngayLay || ps.ngayTra || ps.ngay || ngayHomNayStr;
-    const mucDo: "quaHan" | "homNay" | "sapToi" =
-      ngayHan < ngayHomNayStr ? "quaHan" : ngayHan === ngayHomNayStr ? "homNay" : "sapToi";
-
-    tatCaCongNoHome.push({
+    danhSachKhachNoHome.push({
       uniqueKey: `ps_${ps.id}`,
       loaiNguon: "phatSinh",
       docId: ps.id,
@@ -253,21 +249,12 @@ export default function HomePage() {
       tongTien,
       daThu: tienDaThu,
       conNo,
-      mucDo,
       rawPhatSinh: ps
     });
   });
 
-  const thuTuNo = { quaHan: 0, homNay: 1, sapToi: 2 };
-  tatCaCongNoHome.sort((a, b) => {
-    if (thuTuNo[a.mucDo] !== thuTuNo[b.mucDo]) return thuTuNo[a.mucDo] - thuTuNo[b.mucDo];
-    return a.ngayHan.localeCompare(b.ngayHan);
-  });
-
-  const congNoCanThuNgay = tatCaCongNoHome.filter(x => x.mucDo === "quaHan" || x.mucDo === "homNay");
-  const dsCongNoHienThiHome = tabNoHome === "canThuNgay" ? congNoCanThuNgay : tatCaCongNoHome;
-  const tongTienCanThuNgay = congNoCanThuNgay.reduce((s, x) => s + x.conNo, 0);
-  const tongTienNoToanBo = tatCaCongNoHome.reduce((s, x) => s + x.conNo, 0);
+  danhSachKhachNoHome.sort((a, b) => a.ngayHan.localeCompare(b.ngayHan));
+  const tongTienKhachNoHome = danhSachKhachNoHome.reduce((s, x) => s + x.conNo, 0);
 
   const moModalThuNoHome = (item: KhoanNoHome) => {
     setThuNoItem(item);
@@ -1102,17 +1089,17 @@ export default function HomePage() {
             </div>
           )}
 
-          {/* BÁO ĐỘNG CÔNG NỢ TOÀN STUDIO (QUÉT ĐỦ LỊCH CHỤP + PHÁT SINH) */}
-          {tatCaCongNoHome.length > 0 && (
+          {/* KHÁCH NỢ TIỀN (CHỈ HIỆN KHÁCH ĐÃ QUA NGÀY CHỤP / NGÀY LẤY ĐỒ) */}
+          {danhSachKhachNoHome.length > 0 && (
             <div className="bg-white border-2 border-rose-200 p-3.5 rounded-2xl shadow-sm relative overflow-hidden transition-all duration-300">
               <div className="absolute right-[-5px] top-[-15px] text-7xl opacity-5 pointer-events-none">💸</div>
               <button onClick={() => setShowKhachNo(!showKhachNo)} className="w-full flex justify-between items-center relative z-10 text-left outline-none">
                 <div>
                   <h2 className="font-black text-[15px] text-rose-600 tracking-tight flex items-center gap-1.5">
-                    <Banknote size={20} /> Công Nợ Phải Thu ({congNoCanThuNgay.length > 0 ? `${congNoCanThuNgay.length} cần thu` : `${tatCaCongNoHome.length} đang cọc`})
+                    <Banknote size={20} /> Khách nợ tiền ({danhSachKhachNoHome.length})
                   </h2>
                   <div className="text-[10px] font-bold text-slate-500 mt-0.5">
-                    Quá hạn & hôm nay: <span className="text-rose-600 font-black">{formatTienInput(String(tongTienCanThuNgay))}đ</span> • Tổng tất cả: <span className="text-slate-700 font-black">{formatTienInput(String(tongTienNoToanBo))}đ</span>
+                    Tổng nợ cần thu: <span className="text-rose-600 font-black">{formatTienInput(String(tongTienKhachNoHome))}đ</span>
                   </div>
                 </div>
                 <div className="bg-rose-50 text-rose-600 p-1.5 rounded-full transition-transform shrink-0">{showKhachNo ? <ChevronUp size={16} /> : <ChevronDown size={16} />}</div>
@@ -1120,74 +1107,41 @@ export default function HomePage() {
 
               {showKhachNo && (
                 <div className="relative z-10 mt-3 animate-fade-in">
-                  <div className="grid grid-cols-2 gap-1.5 bg-slate-100 p-1 rounded-xl mb-3">
-                    <button
-                      type="button"
-                      onClick={() => setTabNoHome("canThuNgay")}
-                      className={`py-1.5 rounded-lg text-[10px] font-black transition-all ${tabNoHome === "canThuNgay" ? "bg-white text-rose-600 shadow-sm" : "text-slate-500"}`}
-                    >
-                      🔴 Quá hạn & Hôm nay ({congNoCanThuNgay.length})
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setTabNoHome("tatCa")}
-                      className={`py-1.5 rounded-lg text-[10px] font-black transition-all ${tabNoHome === "tatCa" ? "bg-white text-indigo-600 shadow-sm" : "text-slate-500"}`}
-                    >
-                      📋 Tất cả ({tatCaCongNoHome.length})
-                    </button>
-                  </div>
-
-                  {dsCongNoHienThiHome.length === 0 ? (
-                    <div className="text-center py-4 text-xs font-bold text-emerald-600 bg-emerald-50 rounded-xl border border-emerald-100">
-                      Không có khoản nào quá hạn hoặc đến hạn hôm nay!
-                    </div>
-                  ) : (
-                    <div className="flex flex-col gap-2 max-h-[340px] overflow-y-auto custom-scrollbar pr-0.5">
-                      {dsCongNoHienThiHome.map(item => (
-                        <div key={item.uniqueKey} className={`border p-3 rounded-xl flex justify-between items-center transition-all hover:shadow-sm ${item.mucDo === "quaHan" ? "bg-rose-50 border-rose-100" : item.mucDo === "homNay" ? "bg-amber-50 border-amber-100" : "bg-slate-50 border-slate-200"}`}>
-                          <div 
-                            className="min-w-0 pr-2 cursor-pointer hover:opacity-70 transition-opacity flex-1"
-                            onClick={() => {
-                              if (item.loaiNguon === "lich" && item.rawLich) {
-                                setLichChuyenTuHome(item.rawLich);
-                                setTab("lich");
-                              } else {
-                                setTab("phatSinh");
-                              }
-                              window.scrollTo({ top: 0, behavior: "smooth" });
-                            }}
-                          >
-                            <div className="flex items-center gap-1.5 flex-wrap mb-0.5">
-                              <span className={`text-[8px] font-black px-1.5 py-0.5 rounded uppercase ${item.loaiNguon === "lich" ? "bg-indigo-100 text-indigo-700" : "bg-emerald-100 text-emerald-700"}`}>
-                                {item.loaiNguon === "lich" ? "Lịch" : "Phát sinh"}
-                              </span>
-                              <span className={`text-[8px] font-black px-1.5 py-0.5 rounded ${item.mucDo === "quaHan" ? "bg-rose-600 text-white" : item.mucDo === "homNay" ? "bg-amber-500 text-white" : "bg-white text-slate-500 border border-slate-200"}`}>
-                                {item.mucDo === "homNay" ? "Hạn hôm nay" : `Hạn: ${item.ngayHan.split('-').reverse().join('/')}`}
-                              </span>
-                            </div>
-                            <div className="font-black text-sm text-slate-900 leading-tight truncate">{item.tenKhach}</div>
-                            <div className="text-[10px] font-medium text-slate-500 truncate">{item.moTa}</div>
-                            <div className="text-xs font-black text-rose-600 mt-0.5">
-                              Nợ: {formatTienInput(String(item.conNo))}đ <span className="text-[9px] font-bold text-slate-400">(Đã thu {formatTienInput(String(item.daThu))}đ)</span>
-                            </div>
+                  <div className="flex flex-col gap-2 max-h-[340px] overflow-y-auto custom-scrollbar pr-0.5">
+                    {danhSachKhachNoHome.map(item => (
+                      <div key={item.uniqueKey} className="bg-rose-50 border border-rose-100 p-3 rounded-xl flex justify-between items-center transition-all hover:shadow-sm">
+                        <div 
+                          className="min-w-0 pr-2 cursor-pointer hover:opacity-70 transition-opacity flex-1"
+                          onClick={() => {
+                            if (item.loaiNguon === "lich" && item.rawLich) {
+                              setLichChuyenTuHome(item.rawLich);
+                              setTab("lich");
+                            } else {
+                              setTab("phatSinh");
+                            }
+                            window.scrollTo({ top: 0, behavior: "smooth" });
+                          }}
+                        >
+                          <div className="flex items-center gap-1.5 flex-wrap mb-0.5">
+                            <span className={`text-[8px] font-black px-1.5 py-0.5 rounded uppercase ${item.loaiNguon === "lich" ? "bg-indigo-100 text-indigo-700" : "bg-emerald-100 text-emerald-700"}`}>
+                              {item.loaiNguon === "lich" ? "Lịch chụp" : "Phát sinh"}
+                            </span>
+                            <span className="text-[8px] font-black px-1.5 py-0.5 rounded bg-rose-600 text-white">
+                              {item.loaiNguon === "lich" ? "Chụp:" : "Hẹn:"} {item.ngayHan.split('-').reverse().join('/')}
+                            </span>
                           </div>
-                          {laAdmin && (
-                            <button onClick={(e) => { e.stopPropagation(); moModalThuNoHome(item); }} className="bg-rose-600 text-white text-[10px] font-black px-3 py-2.5 rounded-lg shadow-sm hover:bg-rose-700 active:scale-95 transition-all shrink-0 ml-1">Thu</button>
-                          )}
+                          <div className="font-black text-sm text-slate-900 leading-tight truncate">{item.tenKhach}</div>
+                          <div className="text-[10px] font-medium text-slate-500 truncate">{item.moTa}</div>
+                          <div className="text-xs font-black text-rose-600 mt-0.5">
+                            Nợ: {formatTienInput(String(item.conNo))}đ <span className="text-[9px] font-bold text-slate-400">(Đã thu {formatTienInput(String(item.daThu))}đ)</span>
+                          </div>
                         </div>
-                      ))}
-                    </div>
-                  )}
-
-                  {laAdmin && (
-                    <button
-                      type="button"
-                      onClick={() => { setTab("thongKe"); setSubTabThongKe("baoCao"); window.scrollTo({ top: 0, behavior: "smooth" }); }}
-                      className="w-full mt-2.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-[11px] font-black transition-all"
-                    >
-                      Mở Báo Cáo Công Nợ Chi Tiết →
-                    </button>
-                  )}
+                        {laAdmin && (
+                          <button onClick={(e) => { e.stopPropagation(); moModalThuNoHome(item); }} className="bg-rose-600 text-white text-[10px] font-black px-3 py-2.5 rounded-lg shadow-sm hover:bg-rose-700 active:scale-95 transition-all shrink-0 ml-1">Thu</button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
                 </div>
               )}
             </div>
@@ -1244,7 +1198,7 @@ export default function HomePage() {
         {tab === "thongKe" && laAdmin && (
           <div className="animate-fade-in">
              <div className="flex bg-slate-200/60 p-1.5 rounded-2xl mb-4 max-w-md mx-auto shadow-sm">
-                <button onClick={() => setSubTabThongKe("baoCao")} className={`flex-1 py-2 rounded-xl text-xs font-black transition-all ${subTabThongKe === "baoCao" ? "bg-white text-rose-600 shadow-sm" : "text-slate-500 hover:text-slate-700"}`}>📊 Báo cáo Thu & Nợ</button>
+                <button onClick={() => setSubTabThongKe("baoCao")} className={`flex-1 py-2 rounded-xl text-xs font-black transition-all ${subTabThongKe === "baoCao" ? "bg-white text-rose-600 shadow-sm" : "text-slate-500 hover:text-slate-700"}`}>📊 Báo cáo Thu</button>
                 <button onClick={() => setSubTabThongKe("chiPhi")} className={`flex-1 py-2 rounded-xl text-xs font-black transition-all ${subTabThongKe === "chiPhi" ? "bg-white text-rose-600 shadow-sm" : "text-slate-500 hover:text-slate-700"}`}>💸 Chi phí vận hành</button>
              </div>
 
