@@ -38,6 +38,32 @@ interface KhoanCongNo {
   rawPhatSinh?: PhatSinh;
 }
 
+const chuanHoaTheLoai = (loai?: string) => {
+  if (!loai) return "Khác";
+  const trimmed = loai.trim();
+  const lower = trimmed.toLowerCase();
+  if (lower === "chụp ảnh cưới" || lower === "ảnh cưới") return "Chụp ảnh cưới";
+  if (lower === "phóng sự cưới" || lower === "chụp phóng sự cưới") return "Chụp phóng sự cưới";
+  if (lower === "chụp gia đình" || lower === "gia đình") return "Chụp gia đình";
+  if (lower === "chụp em bé" || lower === "chụp trẻ em" || lower === "trẻ em") return "Chụp trẻ em";
+  if (lower === "chụp thời trang" || lower === "chụp beauty" || lower === "beauty") return "Chụp beauty";
+  if (lower === "chụp chân dung" || lower === "chân dung") return "Chụp chân dung";
+  if (lower === "chụp sự kiện" || lower === "sự kiện") return "Chụp sự kiện";
+  if (lower === "chụp kỷ yếu" || lower === "kỷ yếu") return "Chụp kỷ yếu";
+  return trimmed;
+};
+
+const DANH_MUC_THE_LOAI_CHUAN = [
+  { key: "Chụp ảnh cưới", label: "Ảnh cưới", icon: "💍", activeBg: "bg-rose-50/80 border-rose-200", activeNum: "text-rose-600", activeLabel: "text-rose-700" },
+  { key: "Chụp gia đình", label: "Gia đình", icon: "👨‍👩‍👧‍👦", activeBg: "bg-blue-50/80 border-blue-200", activeNum: "text-blue-600", activeLabel: "text-blue-700" },
+  { key: "Chụp beauty", label: "Beauty", icon: "💄", activeBg: "bg-pink-50/80 border-pink-200", activeNum: "text-pink-600", activeLabel: "text-pink-700" },
+  { key: "Chụp trẻ em", label: "Trẻ em", icon: "👶", activeBg: "bg-amber-50/80 border-amber-200", activeNum: "text-amber-600", activeLabel: "text-amber-700" },
+  { key: "Chụp phóng sự cưới", label: "Phóng sự cưới", icon: "💒", activeBg: "bg-purple-50/80 border-purple-200", activeNum: "text-purple-600", activeLabel: "text-purple-700" },
+  { key: "Chụp chân dung", label: "Chân dung", icon: "👤", activeBg: "bg-indigo-50/80 border-indigo-200", activeNum: "text-indigo-600", activeLabel: "text-indigo-700" },
+  { key: "Chụp sự kiện", label: "Sự kiện", icon: "🎉", activeBg: "bg-emerald-50/80 border-emerald-200", activeNum: "text-emerald-600", activeLabel: "text-emerald-700" },
+  { key: "Chụp kỷ yếu", label: "Kỷ yếu", icon: "🎓", activeBg: "bg-teal-50/80 border-teal-200", activeNum: "text-teal-600", activeLabel: "text-teal-700" },
+];
+
 function formatTienInput(value: string) {
   const so = value.replace(/\D/g, "");
   return so.replace(/\B(?=(\d{3})+(?!\d))/g, ".");
@@ -292,6 +318,11 @@ export default function TabThongKe({
   let tongCongNoThang = 0;
   let soHoanThanh = 0; let soHuy = 0; let soChuaChup = 0;
 
+  // Thống kê số lượng lịch chụp theo từng thể loại (không tính lịch đã hủy)
+  const demTheoTheLoai: Record<string, number> = {};
+  const standardKeys = new Set(DANH_MUC_THE_LOAI_CHUAN.map(item => item.key));
+  const thongKeTheLoaiKhac: Record<string, number> = {};
+
   lichTrongThang.forEach(l => {
     if (l.trangThai === "Hủy lịch") {
       soHuy++;
@@ -313,7 +344,17 @@ export default function TabThongKe({
 
     if (l.trangThai === "Hoàn thành" || l.trangThai === "Đã chụp xong") soHoanThanh++;
     else soChuaChup++;
+
+    const loai = chuanHoaTheLoai(l.theLoai);
+    if (standardKeys.has(loai)) {
+      demTheoTheLoai[loai] = (demTheoTheLoai[loai] || 0) + 1;
+    } else {
+      thongKeTheLoaiKhac[loai] = (thongKeTheLoaiKhac[loai] || 0) + 1;
+    }
   });
+
+  const dsTheLoaiKhac = Object.entries(thongKeTheLoaiKhac).sort((a, b) => b[1] - a[1]);
+  const tongJobHopLe = lichTrongThang.length - soHuy;
 
   let doanhThuPhatSinhDuKien = 0;
   phatSinhTrongThang.forEach(p => {
@@ -568,6 +609,53 @@ export default function TabThongKe({
                 <div className="text-xl font-black text-slate-700">{soHuy}</div>
                 <div className="text-[9px] font-bold text-slate-400 uppercase">Đã Hủy</div>
               </div>
+            </div>
+
+            {/* THỐNG KÊ CHI TIẾT LỊCH CHỤP THEO TỪNG THỂ LOẠI */}
+            <div className="pt-2">
+              <div className="flex items-baseline justify-between mb-2.5 ml-1">
+                <h3 className="font-bold text-sm text-slate-800 tracking-tight">Lịch chụp theo thể loại ({tongJobHopLe} lịch)</h3>
+                <span className="text-[10px] font-semibold text-slate-400 italic">* Không tính lịch hủy</span>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                {DANH_MUC_THE_LOAI_CHUAN.map((dm) => {
+                  const soLuong = demTheoTheLoai[dm.key] || 0;
+                  const coLich = soLuong > 0;
+                  return (
+                    <div
+                      key={dm.key}
+                      className={`rounded-2xl p-3 border flex items-center justify-between shadow-sm transition-all ${
+                        coLich ? dm.activeBg : "bg-slate-50/70 border-slate-100 opacity-60"
+                      }`}
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="text-lg shrink-0">{dm.icon}</span>
+                        <span className={`text-[11px] font-black leading-tight truncate ${coLich ? dm.activeLabel : "text-slate-500"}`}>
+                          {dm.label}
+                        </span>
+                      </div>
+                      <span className={`text-lg font-black ml-2 shrink-0 ${coLich ? dm.activeNum : "text-slate-400"}`}>
+                        {soLuong}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {dsTheLoaiKhac.length > 0 && (
+                <div className="flex flex-wrap gap-1.5 mt-2.5">
+                  {dsTheLoaiKhac.map(([loai, soLuong]) => (
+                    <span
+                      key={loai}
+                      className="text-[11px] font-bold bg-slate-100 text-slate-700 border border-slate-200 px-3 py-1.5 rounded-xl flex items-center gap-1.5"
+                    >
+                      <span>✨ {loai}:</span>
+                      <strong className="text-slate-900 font-black">{soLuong}</strong>
+                    </span>
+                  ))}
+                </div>
+              )}
             </div>
 
           </div>
