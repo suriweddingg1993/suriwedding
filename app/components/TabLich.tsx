@@ -23,6 +23,8 @@ const chuanHoaTheLoai = (loai: string) => {
     return loai;
 };
 
+const MUC_LAM_THEM_HAU_KY = ["Chỉnh sửa (Photoshop)", "Chỉnh sửa thêm ảnh", "Làm video", "Khác"];
+
 interface TabLichProps {
   homNay: () => string;
   formatTienInput: (val: string) => string;
@@ -74,6 +76,11 @@ export default function TabLich({
   
   const [tienHoaHong, setTienHoaHong] = useState("");
   const [vaiTro, setVaiTro] = useState("Chụp ảnh");
+  const [vaiTroKhac, setVaiTroKhac] = useState("");
+  const [ghiChuHoaHong, setGhiChuHoaHong] = useState("");
+  const [ngayBaoCao, setNgayBaoCao] = useState(localToday);
+  const [dangGuiBaoCao, setDangGuiBaoCao] = useState(false);
+
   const [tuKhoa, setTuKhoa] = useState(""); 
   
   const [danhSachGoiDichVu, setDanhSachGoiDichVu] = useState<GoiDichVu[]>([]);
@@ -102,7 +109,6 @@ export default function TabLich({
     return () => unsubGoi();
   }, []);
 
-  // ĐÃ SỬA: Loại bỏ khoảng trắng khi tìm SĐT để không bị lỗi
   useEffect(() => {
     if (!dangSua && soDienThoai.replace(/\s/g, "").length >= 9) {
       const cleanPhone = soDienThoai.replace(/\s/g, "");
@@ -130,15 +136,51 @@ export default function TabLich({
   const goToToday = () => { setCurrentMonth(new Date(localToday)); setSelectedDate(localToday); setTuKhoa(""); };
   const chonNgayVaCuon = (dateStr: string) => { setSelectedDate(dateStr); setTimeout(() => { danhSachLichRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }); }, 150); };
 
-  const xacNhanNhanTien = () => {
+  const handleChonVaiTroBaoCao = (roleId: string) => {
+    setVaiTro(roleId);
+    if (MUC_LAM_THEM_HAU_KY.includes(roleId)) {
+      setNgayBaoCao(homNay());
+    } else if (lichDangChon) {
+      setNgayBaoCao(lichDangChon.ngay);
+    }
+  };
+
+  const xacNhanNhanTien = async () => {
+    if (dangGuiBaoCao) return;
     if (!tienHoaHong) { toast.error("Vui lòng nhập số tiền!"); return; }
     if (!hoSoCuaToi) { toast.error("Không tìm thấy thông tin tài khoản!"); return; }
     if (!lichDangChon) return;
-    const moTaJob = `[${vaiTro}] KH: ${lichDangChon.tenKhach} (${lichDangChon.theLoai})`;
-    const daBaoCao = danhSachThuHuong.some(th => th.uid === hoSoCuaToi.id && th.moTa === moTaJob);
-    if (daBaoCao) { toast.error("Bạn đã nhận hoa hồng cho công đoạn này rồi!"); return; }
-    themThuHuong(hoSoCuaToi.id, hoSoCuaToi.email, hoSoCuaToi.hoTen || "", lichDangChon.ngay, moTaJob, tienHoaHong);
-    setShowHoaHongModal(false); setTienHoaHong(""); setVaiTro("Chụp ảnh");
+
+    const tenVaiTro = vaiTro === "Khác" ? vaiTroKhac.trim() : vaiTro;
+    if (!tenVaiTro) { toast.error("Vui lòng nhập tên mục khác!"); return; }
+
+    const phanGhiChu = ghiChuHoaHong.trim() ? ` - ${ghiChuHoaHong.trim()}` : "";
+    const moTaJob = `[${tenVaiTro}] KH: ${lichDangChon.tenKhach} (${lichDangChon.theLoai})${phanGhiChu}`;
+
+    const laMucLamThem = MUC_LAM_THEM_HAU_KY.includes(vaiTro);
+    if (!laMucLamThem) {
+      const daBaoCao = danhSachThuHuong.some(th => th.uid === hoSoCuaToi.id && th.moTa === moTaJob);
+      if (daBaoCao) { toast.error("Bạn đã nhận hoa hồng cho công đoạn này rồi!"); return; }
+    }
+
+    setDangGuiBaoCao(true);
+    try {
+      await themThuHuong(
+        hoSoCuaToi.id,
+        hoSoCuaToi.email,
+        hoSoCuaToi.hoTen || "",
+        ngayBaoCao || lichDangChon.ngay,
+        moTaJob,
+        tienHoaHong
+      );
+      setShowHoaHongModal(false);
+      setTienHoaHong("");
+      setVaiTro("Chụp ảnh");
+      setVaiTroKhac("");
+      setGhiChuHoaHong("");
+    } finally {
+      setDangGuiBaoCao(false);
+    }
   };
 
   const copyNhacLich = (item: Lich) => {
@@ -336,19 +378,14 @@ export default function TabLich({
         toast.success("Đã thêm lịch thành công!"); 
       } 
       else { 
-        // ==============================================================
-        // ĐÃ SỬA LỖI CRM (Tính lại doanh thu nếu lỡ chọn nhầm Khách Hàng)
-        // ==============================================================
         const tongTienCu = (Number(oldItem?.giaTien || 0)) + (Number((oldItem as any)?.tienDichVuThem || 0));
 
         await updateDoc(doc(db, "lichStudio", dangSua), duLieuLich); 
         
         if (oldItem?.khachHangId && finalKhId && oldItem.khachHangId !== finalKhId) {
-             // Đổi người: Trừ tiền và số lần đến của người cũ, cộng sang cho người mới
              try { await updateDoc(doc(db, "khachHang", oldItem.khachHangId), { tongChiTieu: increment(-tongTienCu), soLanDen: increment(-1) }); } catch(e){}
              try { await updateDoc(doc(db, "khachHang", finalKhId), { tongChiTieu: increment(tongTienMoi), soLanDen: increment(1) }); } catch(e){}
         } else {
-             // Giữ nguyên người: Chỉ tính toán lại chênh lệch số tiền nếu có thay đổi
              const chenhLech = tongTienMoi - tongTienCu;
              if (finalKhId && chenhLech !== 0) {
                  try { await updateDoc(doc(db, "khachHang", finalKhId), { tongChiTieu: increment(chenhLech) }); } catch(e){}
@@ -514,7 +551,7 @@ export default function TabLich({
                   <button onClick={() => { setLichDangChon(item); setShowPhanCongModal(true); }} className="bg-white border border-indigo-200 text-indigo-600 hover:bg-indigo-50 text-xs font-bold px-3 py-2.5 rounded-xl transition-all shadow-sm">👥 Phân công</button>
                   <button onClick={() => { setHoaDonData(item); setHdDiaChi(""); }} className="bg-white border border-blue-200 text-blue-600 hover:bg-blue-50 text-xs font-bold px-3 py-2.5 rounded-xl transition-all shadow-sm">🧾 Hóa Đơn</button>
                   <button onClick={() => copyNhacLich(item)} className="bg-white border border-slate-200 text-slate-600 hover:bg-slate-50 text-xs font-bold px-3 py-2.5 rounded-xl transition-all shadow-sm">💬 Nhắc khách</button>
-                  <button onClick={() => { setLichDangChon(item); setTienHoaHong(""); setVaiTro("Chụp ảnh"); setShowHoaHongModal(true); }} className="flex-1 bg-blue-50 text-blue-700 text-xs font-bold px-2 py-2.5 rounded-xl hover:bg-blue-100 transition-colors shadow-sm min-w-[100px]">🙋‍♂️ Báo cáo</button>
+                  <button onClick={() => { setLichDangChon(item); setTienHoaHong(""); setVaiTro("Chụp ảnh"); setVaiTroKhac(""); setGhiChuHoaHong(""); setNgayBaoCao(item.ngay); setShowHoaHongModal(true); }} className="flex-1 bg-blue-50 text-blue-700 text-xs font-bold px-2 py-2.5 rounded-xl hover:bg-blue-100 transition-colors shadow-sm min-w-[100px]">🙋‍♂️ Báo cáo</button>
                 </div>
               </div>
             );
@@ -526,7 +563,24 @@ export default function TabLich({
 
       <ModalPhanCong showModal={showPhanCongModal} setShowModal={setShowPhanCongModal} lichDangChon={lichDangChon} hoSoCuaToi={hoSoCuaToi} laAdmin={laAdmin} />
       <ModalHoaDon hoaDonData={hoaDonData} setHoaDonData={setHoaDonData} hdDiaChi={hdDiaChi} setHdDiaChi={setHdDiaChi} homNay={homNay} formatTienInput={formatTienInput} danhSachPhatSinh={danhSachPhatSinh} lichLamViec={lichLamViec} />
-      <ModalBaoCao showHoaHongModal={showHoaHongModal} setShowHoaHongModal={setShowHoaHongModal} lichDangChon={lichDangChon} vaiTro={vaiTro} setVaiTro={setVaiTro} tienHoaHong={tienHoaHong} setTienHoaHong={setTienHoaHong} formatTienInput={formatTienInput} xacNhanNhanTien={xacNhanNhanTien} />
+      <ModalBaoCao
+        showHoaHongModal={showHoaHongModal}
+        setShowHoaHongModal={setShowHoaHongModal}
+        lichDangChon={lichDangChon}
+        vaiTro={vaiTro}
+        setVaiTro={handleChonVaiTroBaoCao}
+        vaiTroKhac={vaiTroKhac}
+        setVaiTroKhac={setVaiTroKhac}
+        ghiChuHoaHong={ghiChuHoaHong}
+        setGhiChuHoaHong={setGhiChuHoaHong}
+        ngayBaoCao={ngayBaoCao}
+        setNgayBaoCao={setNgayBaoCao}
+        tienHoaHong={tienHoaHong}
+        setTienHoaHong={setTienHoaHong}
+        formatTienInput={formatTienInput}
+        xacNhanNhanTien={xacNhanNhanTien}
+        dangGuiBaoCao={dangGuiBaoCao}
+      />
 
       {showModal && (
         <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex justify-center items-center z-[100] sm:p-4 overscroll-none touch-none overflow-hidden w-full max-w-[100vw]">
